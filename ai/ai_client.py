@@ -10,11 +10,11 @@ from openai import OpenAI
 logger = get_logger()
 
 NVIDIA_API_URL = "https://integrate.api.nvidia.com/v1"
-MODEL_NAME = os.getenv("NVIDIA_MODEL", "google/gemma-3-12b-it")
+MODEL_NAME = os.getenv("NVIDIA_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b")
 FALLBACK_MODELS = [
     MODEL_NAME,
-    "nvidia/nemotron-3.5-lightning-30b-a3b",
-    "google/gemma-3-4b-it",
+    "mistralai/mistral-large-4-1t-a52b",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
 ]
 
 ai_client = OpenAI(
@@ -38,18 +38,23 @@ def _call_ai_api(prompt: str, system_message: str = "You are a helpful AI automa
         current_model = models_to_try[min(model_idx, len(models_to_try) - 1)]
         try:
             logger.info(f"AI Request Start | Model: {current_model} | Attempt: {attempt}")
-            
-            completion = ai_client.chat.completions.create(
-                model=current_model,
-                messages=[
+
+            kwargs = {
+                "model": current_model,
+                "messages": [
                     {"role": "system", "content": system_message},
-                    {"role": "user", "content": prompt}
+                    {"role": "user", "content": prompt},
                 ],
-                temperature=0.2,
-                top_p=0.7,
-                max_tokens=max_tokens,
-                stream=stream
-            )
+                "temperature": 0.2,
+                "top_p": 0.7,
+                "max_tokens": max_tokens,
+                "stream": stream,
+            }
+            # Disable chain-of-thought reasoning tokens on Nemotron models so content is returned directly
+            if "nemotron" in current_model.lower():
+                kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
+
+            completion = ai_client.chat.completions.create(**kwargs)
             
             if stream:
                 full_content = ""
@@ -59,13 +64,25 @@ def _call_ai_api(prompt: str, system_message: str = "You are a helpful AI automa
                     if getattr(chunk.choices[0], "delta", None) and chunk.choices[0].delta.content is not None:
                         full_content += chunk.choices[0].delta.content
                 
-                logger.info("AI Stream Response Received.")
-                return full_content.strip()
-
+                result = full_content.strip()
+                if result:
+                    logger.info("AI Stream Response Received.")
+                    return result
+                logger.warning(f"AI stream returned empty content for {current_model}.")
             else:
-                logger.info("AI Standard Response Received.")
-                content = completion.choices[0].message.content
-                return content.strip() if content else None
+                msg = completion.choices[0].message
+                content = (msg.content or "").strip()
+                if content:
+                    logger.info("AI Standard Response Received.")
+                    return content
+                logger.warning(
+                    f"AI returned empty content for {current_model} "
+                    f"(finish_reason={completion.choices[0].finish_reason})."
+                )
+                if model_idx + 1 < len(models_to_try):
+                    model_idx += 1
+                    logger.warning(f"Switching to fallback NVIDIA model: {models_to_try[model_idx]}")
+                    continue
 
         except Exception as e:
             err_str = str(e)

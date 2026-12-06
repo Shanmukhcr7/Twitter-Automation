@@ -4,6 +4,7 @@ import time
 from typing import Optional
 from playwright.sync_api import sync_playwright, TimeoutError
 from config.settings import (
+    BASE_DIR,
     TWITTER_ACCESS_TOKEN 
     # We repurpose TWITTER_ACCESS_TOKEN in .env to hold the 'auth_token' cookie 
     # value since it is already secret and safely passed to Docker.
@@ -12,6 +13,24 @@ from utils.logger import get_logger
 
 logger = get_logger()
 
+def _x_weighted_len(s: str) -> int:
+    """Approximate X/Twitter weighted length (supplementary emojis count as 2 chars)."""
+    return sum(2 if ord(ch) > 0xFFFF else 1 for ch in s)
+
+def _trim_to_x_limit(s: str, limit: int) -> str:
+    """Trims string so its X weighted length does not exceed `limit`."""
+    if _x_weighted_len(s) <= limit:
+        return s
+    out = []
+    used = 0
+    for ch in s:
+        w = 2 if ord(ch) > 0xFFFF else 1
+        if used + w > limit:
+            break
+        out.append(ch)
+        used += w
+    return "".join(out)
+
 def check_auth_token_configured() -> bool:
     if not TWITTER_ACCESS_TOKEN or len(TWITTER_ACCESS_TOKEN) < 20:
         logger.error("TWITTER_ACCESS_TOKEN in .env must be set to your Twitter 'auth_token' cookie value for Playwright.")
@@ -19,26 +38,20 @@ def check_auth_token_configured() -> bool:
     return True
 
 def format_final_tweet(text: str, tags: str) -> str:
-    """Ensure the text and tags fit into Twitter's limit, dynamically trimming text to fit hashtags."""
-    status = f"{text}\n\n{tags}"
-    # If the combination fits perfectly, return it.
-    if len(status) <= 280:
+    """Ensure text and tags fit inside X's 280 weighted-character limit."""
+    max_limit = 278  # Small safety margin for X URL/emoji counting
+    status = f"{text}\n\n{tags}" if tags else text
+    if _x_weighted_len(status) <= max_limit:
         return status
-        
-    # If tags exist, prioritize them and trim the main text to accommodate
+
     if tags:
-        # Prevent edge case where tags themselves are outrageously long
-        if len(tags) > 100:
-            tags = tags[:97] + "..."
-            
-        space_remaining = 280 - len(tags) - 5  # 5 is for '...\n\n'
+        if _x_weighted_len(tags) > 100:
+            tags = _trim_to_x_limit(tags, 97) + "..."
+        space_remaining = max_limit - _x_weighted_len(tags) - 5  # 5 for '...\n\n'
         if space_remaining > 5:
-            return f"{text[:space_remaining]}...\n\n{tags}"
-            
-    # Fallback to pure text truncation if tags are missing or logic fails
-    if len(text) > 280:
-         return text[:277] + "..."
-    return text
+            return f"{_trim_to_x_limit(text, space_remaining)}...\n\n{tags}"
+
+    return _trim_to_x_limit(text, max_limit - 3) + "..."
 
 def post_tweet(tweet_text: str, hashtags: str = "", image_path: Optional[str] = None) -> bool:
     """
@@ -82,11 +95,25 @@ def post_tweet(tweet_text: str, hashtags: str = "", image_path: Optional[str] = 
         
         page = context.new_page()
         create_tweet_ok = False
+        create_tweet_err = None
 
         def _on_response(resp):
-            nonlocal create_tweet_ok
-            if "CreateTweet" in resp.url and resp.status == 200:
-                create_tweet_ok = True
+            nonlocal create_tweet_ok, create_tweet_err
+            if "CreateTweet" in resp.url:
+                if resp.status == 200:
+                    try:
+                        body = resp.text()
+                        if '"errors"' in body and '"create_tweet"' not in body:
+                            create_tweet_err = body[:300]
+                        else:
+                            create_tweet_ok = True
+                    except Exception:
+                        create_tweet_ok = True
+                else:
+                    try:
+                        create_tweet_err = f"HTTP {resp.status}: {resp.text()[:300]}"
+                    except Exception:
+                        create_tweet_err = f"HTTP {resp.status}"
 
         page.on("response", _on_response)
 
@@ -118,27 +145,53 @@ def post_tweet(tweet_text: str, hashtags: str = "", image_path: Optional[str] = 
                 page.wait_for_selector('[data-testid="attachments"]', state="visible", timeout=20000)
                 time.sleep(2)
                 
-            # Submit via the Post button (falling back to Ctrl+Enter if needed)
-            logger.debug("Submitting post...")
+            # Wait until Post button is genuinely enabled (media upload complete & <= 280 chars)
             post_btn = page.locator('[data-testid="tweetButton"]').first
-            if post_btn.is_visible() and post_btn.is_enabled():
-                post_btn.click()
+            btn_deadline = time.time() + 15
+            while time.time() < btn_deadline:
+                try:
+                    if post_btn.is_visible() and not post_btn.is_disabled() and post_btn.get_attribute("aria-disabled") != "true":
+                        break
+                except Exception:
+                    pass
+                time.sleep(0.5)
+
+            aria_dis = post_btn.get_attribute("aria-disabled") if post_btn.count() else "missing"
+            logger.debug(f"Submitting post (button aria-disabled={aria_dis})...")
+            if post_btn.is_visible() and aria_dis != "true":
+                post_btn.click(timeout=5000)
             else:
                 page.locator(editor_selector).first.focus()
                 page.keyboard.press("Control+Enter")
 
             # Verify the post actually succeeded before marking success
             deadline = time.time() + 12
-            while time.time() < deadline and not create_tweet_ok:
+            while time.time() < deadline and not create_tweet_ok and not create_tweet_err:
                 if not page.locator(editor_selector).first.is_visible():
                     break
                 time.sleep(0.5)
 
-            if create_tweet_ok or not page.locator(editor_selector).first.is_visible():
+            if create_tweet_ok or (not create_tweet_err and not page.locator(editor_selector).first.is_visible()):
                 logger.info("✅ Successfully posted tweet via Browser Automation!")
                 success = True
             else:
-                logger.error(f"Tweet submission could not be confirmed (URL: {page.url}).")
+                toast_text = ""
+                try:
+                    toast = page.locator('[data-testid="toast"]').first
+                    if toast.is_visible():
+                        toast_text = toast.inner_text()
+                except Exception:
+                    pass
+                try:
+                    err_shot = os.path.join(BASE_DIR, "logs", "last_post_error.png")
+                    page.screenshot(path=err_shot)
+                    logger.debug(f"Saved failure screenshot to {err_shot}")
+                except Exception:
+                    pass
+                logger.error(
+                    f"Tweet submission failed/unconfirmed (URL: {page.url} | "
+                    f"create_tweet_err={create_tweet_err} | toast={toast_text!r})."
+                )
                 success = False
             
         except TimeoutError:
