@@ -10,4 +10,3 @@ data/
 test_*.py
 debug_*.py
 check_*.py
-*.txt

@@ -37,8 +37,10 @@ ALL_CANDIDATE_INSTANCES = [
     "https://nitter.privacydev.net",
 ]
 
-# Runtime list — populated by _discover_working_instances() on first call
+# Runtime list — populated by _discover_working_instances() and refreshed periodically
 _WORKING_INSTANCES: List[str] = []
+_LAST_DISCOVERY_TIME: float = 0.0
+_DISCOVERY_TTL_SECONDS: int = 6 * 3600  # Re-probe instances every 6 hours in 24/7 mode
 
 # Account used for health checks (small, low-traffic account)
 _TEST_ACCOUNT = "jack"
@@ -48,7 +50,9 @@ def _check_instance(instance: str) -> bool:
     """Returns True if the instance serves real RSS (not HTML captcha) from this server IP."""
     try:
         url = f"{instance}/{_TEST_ACCOUNT}/rss"
-        headers = {"User-Agent": "Mozilla/5.0 (compatible; RSS/2.0)"}
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+        }
         r = requests.get(url, headers=headers, timeout=10)
         if r.status_code != 200:
             return False
@@ -70,7 +74,8 @@ def _discover_working_instances() -> List[str]:
     Builds a runtime list of instances that serve real RSS XML (not captcha/HTML blocks).
     Called once on first scrape_twitter() call; results cached for the process lifetime.
     """
-    global _WORKING_INSTANCES
+    global _WORKING_INSTANCES, _LAST_DISCOVERY_TIME
+    _LAST_DISCOVERY_TIME = time.time()
     logger.info(
         f"Running Nitter health check from this server IP "
         f"({len(ALL_CANDIDATE_INSTANCES)} candidates)..."
@@ -233,13 +238,10 @@ def scrape_twitter(max_tweets: int = 5, max_age_hours: int = 2) -> List[Dict]:
     """
     Scrapes recent tweets from configured accounts using Nitter RSS feeds.
 
-    On first call, runs a server-side health check to discover which Nitter
-    instances actually work from this server's IP (many block datacenter IPs
-    silently with fake HTTP 200 + HTML captcha responses). Only validated
-    instances are used for scraping. Results cached for the process lifetime.
+    Runs a server-side health check to discover which Nitter instances work
+    from this server's IP, refreshing the list every 6 hours or if empty.
     """
-    # Lazy: run health check exactly once per process
-    if not _WORKING_INSTANCES:
+    if (not _WORKING_INSTANCES) or (time.time() - _LAST_DISCOVERY_TIME >= _DISCOVERY_TTL_SECONDS):
         _discover_working_instances()
 
     if not _WORKING_INSTANCES:

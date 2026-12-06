@@ -10,10 +10,13 @@ LOG_DIR.mkdir(exist_ok=True)
 logger.remove()
 
 # Wrap stdout in UTF-8 so emoji/unicode (✅ ₹ etc.) never crash the logger
-_utf8_stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace", line_buffering=True)
+if hasattr(sys.stdout, "buffer"):
+    _console_stream = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace", line_buffering=True)
+else:
+    _console_stream = sys.stdout
 
 # Add console handler
-logger.add(_utf8_stdout, format="<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>")
+logger.add(_console_stream, format="<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>")
 
 
 # Add file handler for general info

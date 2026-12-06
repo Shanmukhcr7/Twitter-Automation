@@ -18,8 +18,8 @@ TWITTER_API_SECRET = os.getenv("TWITTER_API_SECRET")
 TWITTER_ACCESS_TOKEN = os.getenv("TWITTER_ACCESS_TOKEN")
 TWITTER_ACCESS_SECRET = os.getenv("TWITTER_ACCESS_SECRET")
 
-# NVIDIA API Credentials
-NVIDIA_API_KEY = os.getenv("NVIDIA_API_KEY", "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")
+# NVIDIA API Credentials (set via environment variable / Coolify UI)
+NVIDIA_API_KEY = os.getenv("NVIDIA_API_KEY")
 
 # Unsplash API Credentials
 UNSPLASH_KEY = os.getenv("UNSPLASH_KEY")
@@ -105,7 +105,7 @@ MONITORED_ACCOUNTS = [
     "navalbot"
 ]
 
-# Supported News RSS/URLs or general topics
+# Supported News RSS Feeds (must return valid RSS/Atom XML)
 NEWS_SITES_RSS = {
     "India Today": "https://www.indiatoday.in/rss/home",
     "Times of India": "https://timesofindia.indiatimes.com/rssfeedstopstories.cms",
@@ -113,37 +113,19 @@ NEWS_SITES_RSS = {
     "The Hindu": "https://www.thehindu.com/news/national/feeder/default.rss",
     "Indian Express": "https://indianexpress.com/feed/",
     "Hindustan Times": "https://www.hindustantimes.com/feeds/rss/india-news/rssfeed.xml",
-    "BBC News": "https://www.bbc.com/news",
-    "Reuters": "https://www.reuters.com",
-    "CNN": "https://www.cnn.com",
-    "Al Jazeera": "https://www.aljazeera.com",
-    "The Guardian": "https://www.theguardian.com",
-    "New York Times": "https://www.nytimes.com",
-    "Washington Post": "https://www.washingtonpost.com",
-    "NBC News": "https://www.nbcnews.com",
-    "ABC News": "https://abcnews.go.com",
-    "USA Today": "https://www.usatoday.com",
-    "Bloomberg": "https://www.bloomberg.com",
-    "Wall Street Journal": "https://www.wsj.com",
-    "Financial Times": "https://www.ft.com",
-    "CNBC": "https://www.cnbc.com",
-    "MarketWatch": "https://www.marketwatch.com",
-    "Business Insider": "https://www.businessinsider.com",
-    "Forbes": "https://www.forbes.com",
-    "TechCrunch": "https://techcrunch.com",
-    "The Verge": "https://www.theverge.com",
-    "Wired": "https://www.wired.com",
-    "Ars Technica": "https://arstechnica.com",
-    "The Next Web": "https://thenextweb.com",
-    "Engadget": "https://www.engadget.com",
-    "VentureBeat": "https://venturebeat.com",
-    "News18": "https://www.news18.com",
-    "Firstpost": "https://www.firstpost.com",
-    "WION": "https://www.wionews.com",
-    "Nature": "https://www.nature.com/news",
-    "Scientific American": "https://www.scientificamerican.com",
-    "New Scientist": "https://www.newscientist.com",
-    "Space.com": "https://www.space.com"
+    "BBC News": "https://feeds.bbci.co.uk/news/rss.xml",
+    "Al Jazeera": "https://www.aljazeera.com/xml/rss/all.xml",
+    "New York Times": "https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml",
+    "CNBC": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
+    "TechCrunch": "https://techcrunch.com/feed/",
+    "The Verge": "https://www.theverge.com/rss/index.xml",
+    "Wired": "https://www.wired.com/feed/rss",
+    "Ars Technica": "https://feeds.arstechnica.com/arstechnica/index",
+    "Engadget": "https://www.engadget.com/rss.xml",
+    "News18": "https://www.news18.com/commonfeeds/v1/eng/rss/india.xml",
+    "Firstpost": "https://www.firstpost.com/commonfeeds/v1/mfp/rss/india.xml",
+    "Nature": "https://www.nature.com/nature.rss",
+    "Space.com": "https://www.space.com/feeds/all",
 }
 
 # Viral Scoring Weights

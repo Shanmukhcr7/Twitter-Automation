@@ -1,4 +1,5 @@
 import sys
+import time
 from utils.logger import get_logger
 from scrapers.trends_scraper import scrape_trends
 from scrapers.news_scraper import scrape_news
@@ -13,45 +14,66 @@ from utils.state_manager import filter_unposted, mark_as_posted
 
 logger = get_logger()
 
-# In-memory storage for scraped data by schedule
+# In-memory storage for scraped data with TTL so 24/7 runs stay fresh
 cache = {
     "trends": [],
     "news": [],
     "tweets": []
 }
+cache_updated_at = {
+    "trends": 0.0,
+    "news": 0.0,
+    "tweets": 0.0
+}
+CACHE_TTL_SECONDS = {
+    "trends": 2 * 3600,   # Refresh trends every 2 hours
+    "news": 60 * 60,      # Refresh news every 1 hour
+    "tweets": 30 * 60,    # Refresh tweets every 30 minutes (every 3h cycle scrapes fresh)
+}
+
+def _is_cache_stale(key: str) -> bool:
+    return (not cache[key]) or ((time.time() - cache_updated_at[key]) >= CACHE_TTL_SECONDS[key])
 
 def job_scrape_trends():
     logger.info("Running scheduled job: Scrape Trends")
     cache["trends"] = scrape_trends()
+    cache_updated_at["trends"] = time.time()
 
 def job_scrape_news():
     logger.info("Running scheduled job: Scrape News")
     cache["news"] = scrape_news()
+    cache_updated_at["news"] = time.time()
 
 def job_scrape_twitter():
     logger.info("Running scheduled job: Scrape Twitter")
     cache["tweets"] = scrape_twitter(max_tweets=10, max_age_hours=3)  # 3h window matches posting interval
+    cache_updated_at["tweets"] = time.time()
 
-def job_scrape_and_detect(content_type: str = None, top_n: int = 4):
+def job_scrape_and_detect(content_type: str = None, top_n: int = 4, force_refresh: bool = False):
     """
-    Scrapes the requested targets, evaluates their virality against current trends,
-    and returns a list of the top `top_n` candidates.
+    Scrapes the requested targets (refreshing stale cache automatically), evaluates their
+    virality against current trends, and returns a list of the top `top_n` candidates.
     """
     logger.info(f"Running scheduled job: Scrape & Detect (Targeting: {content_type or 'all'}, Top N: {top_n})")
     
-    # If no data exists yet, attempt to fetch it directly
-    if not cache["trends"]: job_scrape_trends()
+    # Refresh trends if missing or stale
+    if force_refresh or _is_cache_stale("trends"):
+        job_scrape_trends()
 
-    # Filter data dynamically based on instructions from the scheduler
+    # Fetch requested data dynamically, refreshing stale buckets
     if content_type == "news":
-        if not cache["news"]: job_scrape_news()
+        if force_refresh or _is_cache_stale("news"):
+            job_scrape_news()
         all_data = cache["news"]
     elif content_type == "tweets":
-        if not cache["tweets"]: job_scrape_twitter()
+        if force_refresh or _is_cache_stale("tweets"):
+            job_scrape_twitter()
         all_data = cache["tweets"]
     else:
-        if not cache["news"]: job_scrape_news()
-        if not cache["tweets"]: job_scrape_twitter()
+        if force_refresh or _is_cache_stale("news"):
+            job_scrape_news()
+        if force_refresh or _is_cache_stale("tweets"):
+            job_scrape_twitter()
         all_data = cache["news"] + cache["tweets"]
         
     if not all_data:
@@ -76,10 +98,14 @@ def post_single_item(viral_item: dict) -> bool:
         logger.warning("Empty item provided to poster. Skipping.")
         return False
 
-    logger.info(f"Starting generation pipeline for item: {viral_item.get('title') or viral_item.get('text')[:30]}")
+    preview = (viral_item.get("title") or viral_item.get("text") or "item")[:40]
+    logger.info(f"Starting generation pipeline for item: {preview}")
     
     # Generate content with AI rules
     tweet_text = generate_tweet(viral_item)
+    if not tweet_text:
+        logger.error("Generated tweet text is empty. Skipping post.")
+        return False
     hashtags = generate_hashtags(viral_item, tweet_text=tweet_text)
     
     # Image: use native tweet image only — no Unsplash fallback

@@ -54,8 +54,15 @@ def post_tweet(tweet_text: str, hashtags: str = "", image_path: Optional[str] = 
     success = False
     
     with sync_playwright() as p:
-        # Launch Chromium (Headless for Docker/Server environments)
-        browser = p.chromium.launch(headless=True, args=["--disable-blink-features=AutomationControlled"])
+        # Launch Chromium (Headless + Docker-safe flags for Linux containers)
+        browser = p.chromium.launch(
+            headless=True,
+            args=[
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+                "--disable-blink-features=AutomationControlled",
+            ],
+        )
         
         # Create a new context and instantly inject the authentication cookie
         context = browser.new_context(
@@ -74,11 +81,19 @@ def post_tweet(tweet_text: str, hashtags: str = "", image_path: Optional[str] = 
         }])
         
         page = context.new_page()
+        create_tweet_ok = False
+
+        def _on_response(resp):
+            nonlocal create_tweet_ok
+            if "CreateTweet" in resp.url and resp.status == 200:
+                create_tweet_ok = True
+
+        page.on("response", _on_response)
 
         try:
             # Navigate directly to the compose route
             logger.debug("Navigating to x.com compose page...")
-            page.goto("https://x.com/compose/tweet", timeout=30000)
+            page.goto("https://x.com/compose/post", wait_until="domcontentloaded", timeout=30000)
             
             # Wait for the draft editor text box to appear securely
             logger.debug("Waiting for the compose text box...")
@@ -103,19 +118,31 @@ def post_tweet(tweet_text: str, hashtags: str = "", image_path: Optional[str] = 
                 page.wait_for_selector('[data-testid="attachments"]', state="visible", timeout=20000)
                 time.sleep(2)
                 
-            # Use the global Twitter keyboard shortcut to post (Ctrl+Enter) instead of unreliable DOM buttons
-            logger.debug("Dispatching Ctrl+Enter to trigger post...")
-            # We wait 3 extra seconds to ensure the image upload backend has completely attached the media
-            time.sleep(3)
-            page.keyboard.press("Control+Enter")
+            # Submit via the Post button (falling back to Ctrl+Enter if needed)
+            logger.debug("Submitting post...")
+            post_btn = page.locator('[data-testid="tweetButton"]').first
+            if post_btn.is_visible() and post_btn.is_enabled():
+                post_btn.click()
+            else:
+                page.locator(editor_selector).first.focus()
+                page.keyboard.press("Control+Enter")
+
+            # Verify the post actually succeeded before marking success
+            deadline = time.time() + 12
+            while time.time() < deadline and not create_tweet_ok:
+                if not page.locator(editor_selector).first.is_visible():
+                    break
+                time.sleep(0.5)
+
+            if create_tweet_ok or not page.locator(editor_selector).first.is_visible():
+                logger.info("✅ Successfully posted tweet via Browser Automation!")
+                success = True
+            else:
+                logger.error(f"Tweet submission could not be confirmed (URL: {page.url}).")
+                success = False
             
-            # Wait a few seconds to ensure the POST request fires before the browser closes
-            time.sleep(5)
-            logger.info("✅ Successfully posted tweet via Browser Automation!")
-            success = True
-            
-        except TimeoutError as e:
-            logger.error("Playwright Timeout: The page took too long to load or an element was missing. Is the auth_token cookie valid?")
+        except TimeoutError:
+            logger.error(f"Playwright Timeout on {page.url}: element missing or redirected to login. Check TWITTER_ACCESS_TOKEN (auth_token).")
             success = False
         except Exception as e:
             logger.error(f"Unexpected Playwright error during posting: {e}")
@@ -129,6 +156,6 @@ def post_tweet(tweet_text: str, hashtags: str = "", image_path: Optional[str] = 
                     os.remove(image_path)
                     logger.debug(f"Deleted temporary image file: {image_path}")
                 except Exception as e:
-                    logger.error(f"Failed to delete tempoaray image {image_path}: {e}")
+                    logger.error(f"Failed to delete temporary image {image_path}: {e}")
                     
     return success

@@ -31,11 +31,13 @@ def run_dry_test():
 
     # 2. Detect Viral Content
     logger.info("\nStep 2: Detecting Viral Content...")
-    viral_item = detect_viral_content(all_data, trends)
+    viral_items = detect_viral_content(all_data, trends, top_n=1)
     
-    if not viral_item:
+    if not viral_items:
         logger.warning("No viral content determined.")
         return
+
+    viral_item = viral_items[0]
         
     logger.info(f"Winning Item Score: {viral_item.get('viral_score', 0)}")
     logger.info(f"Winning Item Original Text:\n{viral_item.get('title') or viral_item.get('text')[:100]}...\n")

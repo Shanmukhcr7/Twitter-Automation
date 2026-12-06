@@ -1,14 +1,17 @@
-version: '3.8'
-
 services:
   twitter-bot:
     build: .
-    container_name: twitter_viral_bot
     restart: unless-stopped
-    env_file:
-      - .env
-    # Map local directories so logs and temporary images persist outside the container 
-    # (Optional in Coolify, but good practice if mounted persistently)
+    environment:
+      - NVIDIA_API_KEY=${NVIDIA_API_KEY:-}
+      - TWITTER_ACCESS_TOKEN=${TWITTER_ACCESS_TOKEN:-}
+      - UNSPLASH_KEY=${UNSPLASH_KEY:-}
+      - TZ=${TZ:-Asia/Kolkata}
     volumes:
-      - ./logs:/app/logs
+      - bot_data:/app/data
+      - bot_logs:/app/logs
       - ./media/temp:/app/media/temp
+
+volumes:
+  bot_data:
+  bot_logs:
