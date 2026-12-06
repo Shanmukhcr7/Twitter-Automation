@@ -1,3 +1,4 @@
+import os
 import requests
 import json
 from time import sleep
@@ -9,7 +10,12 @@ from openai import OpenAI
 logger = get_logger()
 
 NVIDIA_API_URL = "https://integrate.api.nvidia.com/v1"
-MODEL_NAME = "meta/llama-3.3-70b-instruct"
+MODEL_NAME = os.getenv("NVIDIA_MODEL", "google/gemma-3-12b-it")
+FALLBACK_MODELS = [
+    MODEL_NAME,
+    "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "google/gemma-3-4b-it",
+]
 
 ai_client = OpenAI(
     base_url=NVIDIA_API_URL,
@@ -19,18 +25,22 @@ ai_client = OpenAI(
 def _call_ai_api(prompt: str, system_message: str = "You are a helpful AI automation assistant.", max_tokens: int = 500, stream: bool = False, retries: int = 3) -> Optional[str]:
     """
     Core function to interact with the NVIDIA API using the OpenAI SDK.
-    Handles streaming/non-streaming, retries, and rate limiting.
+    Handles streaming/non-streaming, retries, rate limiting, and retired-model fallback.
     """
     if not ai_client:
         logger.error("NVIDIA_API_KEY not found in environment. Client not initialized.")
         return None
 
+    models_to_try = list(dict.fromkeys(FALLBACK_MODELS))
+    model_idx = 0
+
     for attempt in range(1, retries + 1):
+        current_model = models_to_try[min(model_idx, len(models_to_try) - 1)]
         try:
-            logger.info(f"AI Request Start | Model: {MODEL_NAME} | Attempt: {attempt}")
+            logger.info(f"AI Request Start | Model: {current_model} | Attempt: {attempt}")
             
             completion = ai_client.chat.completions.create(
-                model=MODEL_NAME,
+                model=current_model,
                 messages=[
                     {"role": "system", "content": system_message},
                     {"role": "user", "content": prompt}
@@ -54,10 +64,17 @@ def _call_ai_api(prompt: str, system_message: str = "You are a helpful AI automa
 
             else:
                 logger.info("AI Standard Response Received.")
-                return completion.choices[0].message.content.strip()
+                content = completion.choices[0].message.content
+                return content.strip() if content else None
 
         except Exception as e:
-            logger.error(f"AI Request Failure (Attempt {attempt}/{retries}): {e}")
+            err_str = str(e)
+            logger.error(f"AI Request Failure ({current_model}, Attempt {attempt}/{retries}): {e}")
+            # If model is retired/not found (410/404), switch immediately to fallback model
+            if ("410" in err_str or "404" in err_str) and model_idx + 1 < len(models_to_try):
+                model_idx += 1
+                logger.warning(f"Switching to fallback NVIDIA model: {models_to_try[model_idx]}")
+                continue
             sleep(attempt * 2)
 
     logger.error("AI Request failed after all retries.")

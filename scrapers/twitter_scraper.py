@@ -118,14 +118,19 @@ def _scrape_account(account: str, max_age_hours: int) -> List[Dict]:
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
     }
 
-    # Small random jitter to spread concurrent requests
-    time.sleep(_random.uniform(0.3, 1.5))
+    # Pace requests to avoid 429 rate-limits, especially when only 1 instance is alive
+    time.sleep(_random.uniform(0.8, 1.8))
 
     for instance in _WORKING_INSTANCES:
         rss_url = f"{instance}/{account}/rss"
         try:
             logger.debug(f"Trying: {rss_url}")
             response = requests.get(rss_url, headers=headers, timeout=15)
+
+            if response.status_code == 429:
+                logger.debug(f"{instance} returned 429. Backing off 3s and retrying once...")
+                time.sleep(3)
+                response = requests.get(rss_url, headers=headers, timeout=15)
 
             if response.status_code != 200:
                 logger.debug(f"{instance} returned {response.status_code}. Trying next...")
@@ -255,8 +260,8 @@ def scrape_twitter(max_tweets: int = 5, max_age_hours: int = 2) -> List[Dict]:
         f"validated instance(s): {working_names}"
     )
 
-    # Scale workers to the number of working instances (max 5 to avoid rate-limiting)
-    max_workers = max(1, min(len(_WORKING_INSTANCES) * 2, 5))
+    # Scale workers conservatively (1 worker per alive instance, max 4) to avoid 429s
+    max_workers = max(1, min(len(_WORKING_INSTANCES), 4))
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         future_to_account = {
             executor.submit(_scrape_account, account, max_age_hours): account
