@@ -79,6 +79,7 @@ def post_tweet(tweet_text: str, hashtags: str = "", image_path: Optional[str] = 
         
         # Create a new context and instantly inject the authentication cookie
         context = browser.new_context(
+            viewport={"width": 1280, "height": 900},
             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         )
         
@@ -158,14 +159,36 @@ def post_tweet(tweet_text: str, hashtags: str = "", image_path: Optional[str] = 
 
             aria_dis = post_btn.get_attribute("aria-disabled") if post_btn.count() else "missing"
             logger.debug(f"Submitting post (button aria-disabled={aria_dis})...")
+            clicked = False
             if post_btn.is_visible() and aria_dis != "true":
-                post_btn.click(timeout=5000)
-            else:
+                try:
+                    post_btn.scroll_into_view_if_needed(timeout=3000)
+                    post_btn.click(timeout=4000)
+                    clicked = True
+                except Exception as click_err:
+                    logger.warning(f"Normal post_btn click failed ({click_err}); trying force click + Ctrl+Enter...")
+                    try:
+                        post_btn.click(force=True, timeout=3000)
+                        clicked = True
+                    except Exception:
+                        pass
+
+            if not clicked:
                 page.locator(editor_selector).first.focus()
                 page.keyboard.press("Control+Enter")
 
+            # Wait briefly; if CreateTweet hasn't fired after 3s, also dispatch Ctrl+Enter fallback
+            time.sleep(3)
+            if not create_tweet_ok and not create_tweet_err and page.locator(editor_selector).first.is_visible():
+                logger.debug("Editor still open after click; dispatching Ctrl+Enter fallback...")
+                try:
+                    page.locator(editor_selector).first.focus()
+                    page.keyboard.press("Control+Enter")
+                except Exception:
+                    pass
+
             # Verify the post actually succeeded before marking success
-            deadline = time.time() + 12
+            deadline = time.time() + 10
             while time.time() < deadline and not create_tweet_ok and not create_tweet_err:
                 if not page.locator(editor_selector).first.is_visible():
                     break
@@ -194,10 +217,20 @@ def post_tweet(tweet_text: str, hashtags: str = "", image_path: Optional[str] = 
                 )
                 success = False
             
-        except TimeoutError:
-            logger.error(f"Playwright Timeout on {page.url}: element missing or redirected to login. Check TWITTER_ACCESS_TOKEN (auth_token).")
+        except TimeoutError as e:
+            try:
+                err_shot = os.path.join(BASE_DIR, "logs", "last_post_error.png")
+                page.screenshot(path=err_shot)
+            except Exception:
+                pass
+            logger.error(f"Playwright Timeout on {page.url}: {e}")
             success = False
         except Exception as e:
+            try:
+                err_shot = os.path.join(BASE_DIR, "logs", "last_post_error.png")
+                page.screenshot(path=err_shot)
+            except Exception:
+                pass
             logger.error(f"Unexpected Playwright error during posting: {e}")
             success = False
         finally:
